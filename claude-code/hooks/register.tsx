@@ -2713,8 +2713,8 @@ export const register: Register = on => {
         await pollLive($)
         await flushClaudeSessionLive($)
         await stallNotify($)
-        await update($, tick, n => (n ?? 0) + 1)
       }
+      await update($, tick, n => (n ?? 0) + 1)
     })
     return next(e)
   })

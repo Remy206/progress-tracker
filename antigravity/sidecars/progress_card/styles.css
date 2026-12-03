@@ -927,6 +927,7 @@ button > span,
   flex-direction: column;
   gap: 4px;
   min-width: 0;
+  overflow: hidden;
 }
 
 .pt-peer-card.is-bad {
@@ -961,7 +962,11 @@ button > span,
   border-radius: 999px;
   padding: 1px 7px;
   white-space: nowrap;
-  flex-shrink: 0;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .pt-peer-bar-row {

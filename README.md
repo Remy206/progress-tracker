@@ -8,6 +8,6 @@ Three versions:
 |---|---|---|
 | [`claude-code/`](claude-code/) | Claude Code (desktop / CLI) | see [claude-code/README.md](claude-code/README.md) |
 | [`antigravity/`](antigravity/) | Google Antigravity | see [antigravity/README.md](antigravity/README.md) |
-| [`chat/`](chat/) | Claude Desktop Chat tab + Progress Float (always-on-top window, macOS) | see [chat/README.md](chat/README.md) |
+| [`chat/`](chat/) | Claude Desktop Chat tab + Progress Float (always-on-top window, macOS and Windows) | see [chat/README.md](chat/README.md) |
 
 MIT licence.

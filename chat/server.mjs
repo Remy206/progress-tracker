@@ -7,7 +7,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -19,7 +19,7 @@ const CODE_LIVE = process.env.CLAUDE_SESSION_LIVE_PATH || path.join(HOME, '.clau
 const UI_URI = 'ui://progress-chat/card.html'
 const UI_MIME = 'text/html;profile=mcp-app'
 const VERSION = '0.5.0'
-const FLOAT_APP = process.env.PROGRESS_FLOAT_APP || path.join(HERE, 'float', 'Progress Float.app')
+const FLOAT_APP = process.env.PROGRESS_FLOAT_APP || (process.platform === 'win32' ? path.join(HERE, 'float-win', 'ProgressFloat.exe') : path.join(HERE, 'float', 'Progress Float.app'))
 const IDLE_AFTER_DONE_MS = 20 * 1000
 const httpAt = process.argv.indexOf('--http')
 const STATE_FILE = process.env.PROGRESS_CHAT_STATE || path.join(HOME, '.claude', 'progress-chat-state.json')
@@ -425,11 +425,18 @@ const TOOLS = [
 // If the user quit Progress Float, the next card update (from any chat) opens it again, in the background.
 let floatCheckedAt = 0
 function ensureFloat() {
-  if (process.platform !== 'darwin' || process.env.PROGRESS_FLOAT_OFF === '1' || httpAt >= 0) return
+  if (!['darwin', 'win32'].includes(process.platform) || process.env.PROGRESS_FLOAT_OFF === '1' || httpAt >= 0) return
   const now = Date.now()
   if (now - floatCheckedAt < 15000) return
   floatCheckedAt = now
   if (!exists(FLOAT_APP)) return
+  if (process.platform === 'win32') {
+    execFile('tasklist', ['/FI', 'IMAGENAME eq ProgressFloat.exe', '/NH'], { windowsHide: true }, (err, out) => {
+      if (!err && /ProgressFloat\.exe/i.test(out)) return
+      try { spawn(FLOAT_APP, [], { detached: true, stdio: 'ignore' }).unref(); log('Progress Float relaunched') } catch (e2) { log('float relaunch failed: ' + e2.message) }
+    })
+    return
+  }
   execFile('/usr/bin/pgrep', ['-x', 'ProgressFloat'], err => {
     if (!err) return // running (a hidden window comes back by itself at the next update)
     execFile('/usr/bin/open', ['-g', '-a', FLOAT_APP], e2 => log(e2 ? 'float relaunch failed: ' + e2.message : 'Progress Float relaunched'))
@@ -469,7 +476,8 @@ function callTool(name, args = {}) {
     const p = String(args.path || '')
     const allowed = pins.some(x => x.path === p) || card?.pictures.includes(p) || card?.renders.some(r => r.log === p)
     if (!allowed) return { isError: true, content: [{ type: 'text', text: 'Only files shown on the card can be opened.' }] }
-    const argv = process.platform === 'darwin' ? (args.folder && !isDir(p) ? ['-R', p] : [p]) : [p]
+    const argv = process.platform === 'darwin' ? (args.folder && !isDir(p) ? ['-R', p] : [p])
+      : process.platform === 'win32' && args.folder && !isDir(p) ? [`/select,${p.replace(/\//g, '\\')}`] : [p]
     const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer' : 'xdg-open'
     execFile(cmd, argv, () => {})
     return { content: [{ type: 'text', text: `Opened ${p}` }] }
@@ -518,8 +526,29 @@ function send(obj) { process.stdout.write(JSON.stringify(obj) + '\n') }
 if (httpAt >= 0) {
   const port = Number(process.argv[httpAt + 1]) || 4478
   const http = await import('node:http')
+  // Progress Float for Windows: the page and the window helper talk through here (no WebKit bridge).
+  const float = { size: 0, mode: 'work', wake: 0, compact: false, reload: 0, pageAt: 0 }
   const server = http.createServer(async (req, res) => {
     try {
+      if (req.url === '/float' && (req.method === 'POST' || req.method === 'GET')) {
+        if (req.headers['x-progress-float'] !== '1') { res.writeHead(403); return res.end() }
+        if (req.method === 'POST') {
+          let body = ''
+          for await (const c of req) body += c
+          const m = JSON.parse(body || '{}')
+          if (m.from === 'page') {
+            if (typeof m.size === 'number') float.size = m.size
+            if (m.mode === 'rest' || m.mode === 'work') float.mode = m.mode
+            if (typeof m.wake === 'number') float.wake = m.wake
+            float.pageAt = Date.now()
+          } else {
+            if (typeof m.compact === 'boolean') float.compact = m.compact
+            if (m.reload) float.reload++
+          }
+        }
+        res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+        return res.end(JSON.stringify(float))
+      }
       if (req.method === 'POST' && req.url === '/call') {
         // The custom header blocks other web pages (no CORS preflight answer).
         if (req.headers['x-progress-float'] !== '1') { res.writeHead(403); return res.end() }
@@ -547,7 +576,12 @@ if (httpAt >= 0) {
   server.on('listening', () => log(`floating card on http://127.0.0.1:${port}/`))
   server.listen(port, '127.0.0.1')
   // Progress Float quit or crashed: don't stay behind holding the port.
-  setInterval(() => { if (process.ppid === 1) process.exit(0) }, 3000).unref()
+  // (Windows has no reparenting to 1: check that the parent still runs.)
+  const parent = process.ppid
+  setInterval(() => {
+    if (process.platform !== 'win32') { if (process.ppid === 1) process.exit(0); return }
+    try { process.kill(parent, 0) } catch { process.exit(0) }
+  }, 3000).unref()
 } else {
   const rl = createInterface({ input: process.stdin })
   rl.on('line', line => {

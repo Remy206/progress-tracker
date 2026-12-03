@@ -1,0 +1,9 @@
+{
+  "name": "progress-tracker-antigravity",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Progress card & sidecar plugin for Google Antigravity (adapted from Claude Code progress-tracker v0.26.0)",
+  "scripts": {
+    "test": "node --test tests/progress.test.mjs"
+  }
+}

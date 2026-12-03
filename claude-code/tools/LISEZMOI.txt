@@ -1,0 +1,3 @@
+gemini-bg.mjs : lanceur Antigravity (agy) requis pour la barre Antigravity de la carte.
+À copier dans ~/.claude/tools/ (Mac : ~/.claude/tools/).
+Usage : node ~/.claude/tools/gemini-bg.mjs --task <task.md> --out <result.md> [--model gemini-4-carbon-medium]

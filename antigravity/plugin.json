@@ -1,0 +1,15 @@
+{
+  "name": "progress-tracker",
+  "displayName": "Progress Tracker",
+  "version": "1.0.0",
+  "description": "Live progress card and sidecar panel for Antigravity: % bar, steps, live status, helper agents & swarms, background jobs & render logs, outputs tab, pinned key files, EN/FR/JA i18n, Ultracode/Boost super mode, and pixel critter.",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "Remy"
+  },
+  "suggestedPrompts": [
+    "Open the Progress Tracker panel for this conversation",
+    "Update the progress card with a 4-step plan for this task",
+    "Show the current progress, background jobs, and outputs made so far"
+  ]
+}

@@ -32,6 +32,7 @@
   * { box-sizing: border-box; }
   html, body { margin: 0; padding: 0; background: var(--pc-bg); color: var(--pc-text); font-family: var(--pc-font); -webkit-font-smoothing: antialiased; }
   html.standalone #root { padding: 30px 12px 10px; }
+  html.standalone.compact #root { padding: 24px 12px 8px; }
   /* Grip in the drag strip (the window moves from the top 30 px). */
   html.standalone body::before { content: ''; position: fixed; top: 12px; left: 50%; width: 36px; height: 4px; margin-left: -18px; border-radius: 2px; background: var(--pc-dim); opacity: .35; }
   #root { padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
@@ -147,7 +148,11 @@
   }
   let canPip = false, isPip = false
 
+  // Compact (Progress Float in another conversation): one line, critter + bar + task.
+  let compact = false, lastState = null
+  window.pfCompact = c => { c = !!c; if (c === compact) return; compact = c; document.documentElement.classList.toggle('compact', c); if (lastState) draw(lastState); sendSize() }
   function draw(state) {
+    lastState = state
     const v = state.view
     // Only the newest card in the chat stays live; an older one closes to one line (no spam, no restart).
     if (mine && mine.seq && state.viewSeq && mine.seq < state.viewSeq) {
@@ -160,6 +165,12 @@
     lastView = v
     root.className = ''
     const L = v.labels
+    if (compact) {
+      root.innerHTML = v.idle
+        ? `<div class="row">${svgImg(v.mascot, 'noshrink critter-sm', '')}<div class="heading dim trunc grow">${esc(v.title)}${v.status ? ' · ' + esc(v.status) : ''}</div></div>`
+        : `<div class="row">${svgImg(v.mascot, 'noshrink critter-sm', '')}<img class="svg mini" alt="" src="data:image/svg+xml;charset=utf-8,${encodeURIComponent(v.bar)}"><div class="heading ${v.isBad ? 'bad' : 'ok'} noshrink">${esc(v.pct)}</div><div class="heading trunc grow">${esc(v.title)}</div></div>`
+      return v.idle ? 'idle' : 'live'
+    }
     const pinBtn = canPip ? `<button class="plain" data-act="pip">${esc(isPip ? '⤓' : '📌 ' + (L.pin || 'Pin'))}</button>` : ''
     let h = ''
     if (v.idle) {

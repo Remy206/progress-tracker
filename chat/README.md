@@ -18,11 +18,17 @@ Claude Desktop's Chat only offers `inline` and `fullscreen` display modes for MC
 
 ### Where Progress Float sits
 
-- By default it docks to the Claude window like the band above the prompt in Claude Code: 8 pt above the Chat input, as wide as it, and it follows the window when it moves or resizes. The card grows upward, so it never covers the input.
-- Drag it by the top strip. Dropped on the Claude window, it keeps that spot relative to the window (near the input, with the sidebar open or collapsed, it snaps exactly onto it). Dropped outside, it stays where you put it.
-- Height changes are smoothed: it grows at once, and shrinks only after the smaller size has held for 1.5 s, so lines that come and go while Claude works don't make it jump.
-- It shows only while the Claude **Chat** is in front. It fades out in the Code tab (Claude Code has its own card), in other apps and on other Spaces, and fades back in when you return. The Chat card tells it when the Chat goes out of sight (`visibilitychange`, saved in `~/.claude/progress-chat-vis.json`). ✕ hides it until the next card update.
-- ◉ menu > "Replacer au-dessus du chat" puts it back at the default spot. `PROGRESS_FLOAT_ANCHOR_APP` docks it to another app's window (default `Claude`).
+- **Exact mode (recommended):** allow Progress Float in System Settings > Privacy & Security > Accessibility (◉ menu > "Calage exact (Accessibilité)…"). It then reads Claude Desktop's page:
+  - the Chat/Code switch: it fades out in the **Code** tab (Claude Code has its own card);
+  - the page address: hidden on the new-chat page (`/new`), projects or settings; shown only in a conversation (`/chat/<id>`);
+  - the Chat input box: the card sits 8 pt above it, exactly as wide, and follows the sidebar and a multi-line input;
+  - the conversation where the current task started: full card there, a one-line card (critter, bar, %, task) in other conversations.
+- Without Accessibility it docks at measured spots above the Chat input and follows the Claude window, but cannot tell Chat from Code.
+- It also hides when another app is in front or Claude is on another Space, with a short fade.
+- Drag it by the top strip. Dropped on the Claude window, it keeps that spot relative to the window (near the input it snaps back onto it). Dropped outside, it stays where you put it.
+- Height changes are smoothed: it grows at once and shrinks only after the smaller size has held for 1.5 s.
+- `float/build.sh` signs with the identity named by `PROGRESS_FLOAT_SIGN` (default "Progress Float Local Signing", a self-signed code-signing certificate in the login keychain) so the Accessibility permission survives rebuilds; without it, it signs ad hoc and macOS asks again after each build.
+- Logs: `~/Library/Logs/ProgressFloat/events.log` (tab, page, input frame). While `~/.claude/progress-float-axdump` exists it dumps Claude's accessibility tree every 3 s (30 max) for debugging.
 
 ## Install (macOS)
 

@@ -69,6 +69,27 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
   var manualHidden = false        // ✕ or the menu: back at the next card update
   var chatVis = ""
   var visStamp: Date?
+  // Accessibility (optional, exact): which Claude tab has the prompt, and where the Chat input is.
+  var axApp: AXUIElement?
+  var axPid: pid_t = 0
+  var tab = ""                    // "chat" | "code" | "" (unknown)
+  var inputRect: NSRect?          // Chat input box, Cocoa coordinates
+  var lastInput: NSRect?
+  var codeRadio: AXUIElement?     // the "Code" button of Claude's Chat/Code switch
+  var lastSearch = Date.distantPast
+  var chatInput: AXUIElement?     // the Chat prompt box, cached
+  var webArea: AXUIElement?       // the page: its URL says new chat / conversation / Code
+  var lastAreaSearch = Date.distantPast
+  var pagePath = ""               // "/new", "/chat/<id>", "/epitaxy/…"
+  // The conversation the current task runs in: full card there, one line in other chats.
+  var cardId = ""
+  var taskChat = ""
+  var cardStartedAt: Double = 0
+  var stateStamp: Date?
+  var compactNow = false
+  var lastInputSearch = Date.distantPast
+  var lastDump = Date.distantPast
+  var dumps = 0
 
   func applicationDidFinishLaunching(_ n: Notification) {
     startServer()
@@ -94,7 +115,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     panel.hidesOnDeactivate = false
     panel.isFloatingPanel = true
     panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-    panel.minSize = NSSize(width: 300, height: 70)
+    panel.minSize = NSSize(width: 300, height: 44)
     panel.delegate = self
     panel.alphaValue = 0
     shown = false
@@ -116,6 +137,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     let menu = NSMenu()
     menu.addItem(withTitle: "Afficher / masquer", action: #selector(toggle), keyEquivalent: "p")
     menu.addItem(withTitle: "Replacer au-dessus du chat", action: #selector(redock), keyEquivalent: "d")
+    menu.addItem(withTitle: "Calage exact (Accessibilité)…", action: #selector(askAX), keyEquivalent: "")
     menu.addItem(withTitle: "Recharger", action: #selector(reload), keyEquivalent: "r")
     menu.addItem(.separator())
     menu.addItem(withTitle: "Quitter Progress Float", action: #selector(quit), keyEquivalent: "q")
@@ -127,6 +149,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     RunLoop.main.add(t, forMode: .common)
     NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in self?.updateShown() }
     NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.updateShown() }
+    // Exact mode needs Accessibility: ask once (the user decides in System Settings).
+    logEvent("launch \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] ?? "?"), accessibility \(AXIsProcessTrusted() ? "allowed" : "not allowed")")
+    if !AXIsProcessTrusted() && !prefs.bool(forKey: "axAsked") { prefs.set(true, forKey: "axAsked"); askAX() }
     updateShown()
 
     load()
@@ -170,6 +195,12 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
 
   // Attached: bottom edge fixed at the spot (the card grows upward, like the band above the prompt).
   func dockedFrame(_ a: NSRect, h: CGFloat) -> NSRect {
+    // Exact: on the Chat input itself (follows the sidebar and a multi-line input), unless the
+    // user put the card somewhere else on the window.
+    if tab == "chat", let r = inputRect, a.intersects(r), dy == DEF_DY, SPOTS.contains(dx) {
+      let hh = min(h, max(120, a.maxY - r.maxY - 48))
+      return NSRect(x: round(r.minX), y: round(r.maxY + 8), width: round(r.width), height: hh)
+    }
     let w = min(width, a.width - 16)
     let maxH = max(120, a.height - dy - 40)
     let hh = min(h, maxH)
@@ -205,7 +236,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
   }
 
   func frameH(_ content: CGFloat) -> CGFloat {
-    panel.frameRect(forContentRect: NSRect(x: 0, y: 0, width: 100, height: max(content, 60))).height
+    panel.frameRect(forContentRect: NSRect(x: 0, y: 0, width: 100, height: max(content, 44))).height
   }
 
   // MARK: visibility
@@ -220,6 +251,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
 
   func wantShown() -> Bool {
     if manualHidden { return false }
+    if tab == "code" { return false }   // Claude Code shows its own card
+    // Chat: only inside a conversation (not on the new-chat page, projects, settings…).
+    if tab == "chat" && !pagePath.isEmpty && chatId == nil { return false }
     guard let front = NSWorkspace.shared.frontmostApplication,
           front.bundleIdentifier == ANCHOR_BUNDLE || front.localizedName == ANCHOR_APP else { return false }
     if attached && anchorFrame() == nil { return false }
@@ -244,12 +278,214 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
   // ✕ fades the window out instead of closing it; the next card update brings it back.
   func windowShouldClose(_ w: NSWindow) -> Bool { manualHidden = true; updateShown(); return false }
 
+  // MARK: accessibility
+
+  func axAttr(_ e: AXUIElement, _ a: String) -> AnyObject? {
+    var v: AnyObject?
+    return AXUIElementCopyAttributeValue(e, a as CFString, &v) == .success ? v : nil
+  }
+  func axFrame(_ e: AXUIElement) -> CGRect? {
+    guard let p = axAttr(e, kAXPositionAttribute), let z = axAttr(e, kAXSizeAttribute) else { return nil }
+    var pt = CGPoint.zero, sz = CGSize.zero
+    AXValueGetValue(p as! AXValue, .cgPoint, &pt); AXValueGetValue(z as! AXValue, .cgSize, &sz)
+    return CGRect(origin: pt, size: sz)
+  }
+  func cocoa(_ r: CGRect) -> NSRect {
+    let primaryH = NSScreen.screens.first?.frame.height ?? 0
+    return NSRect(x: r.minX, y: primaryH - r.maxY, width: r.width, height: r.height)
+  }
+  func axText(_ e: AXUIElement) -> String {
+    ["AXPlaceholderValue", kAXDescriptionAttribute, kAXTitleAttribute, kAXHelpAttribute, "AXDOMIdentifier"]
+      .compactMap { axAttr(e, $0) as? String }.joined(separator: " ")
+      + " " + ((axAttr(e, "AXDOMClassList") as? [String]) ?? []).joined(separator: " ")
+  }
+
+  // Claude's tab switch: AXRadioGroup "Mode" > AXRadioButton "Claude" / "Code" (value 1 = on).
+  // It sits near the top of the tree, so a depth-first search stops early.
+  func findCodeRadio(_ a: AXUIElement) -> AXUIElement? {
+    var seen = 0
+    func walk(_ e: AXUIElement, _ d: Int) -> AXUIElement? {
+      seen += 1; if seen > 1500 || d > 30 { return nil }
+      if (axAttr(e, kAXRoleAttribute) as? String) == "AXRadioButton",
+         (axAttr(e, kAXTitleAttribute) as? String ?? axAttr(e, kAXDescriptionAttribute) as? String) == "Code" { return e }
+      for c in (axAttr(e, kAXChildrenAttribute) as? [AXUIElement]) ?? [] { if let r = walk(c, d + 1) { return r } }
+      return nil
+    }
+    for w in (axAttr(a, kAXWindowsAttribute) as? [AXUIElement]) ?? [] { if let r = walk(w, 0) { return r } }
+    return nil
+  }
+
+  // The Chat prompt box: an AXTextArea named "Prompt" in the bottom part of the window.
+  // The message list comes before it in the tree, so it is skipped.
+  func findChatInput(_ a: AXUIElement, _ win: NSRect) -> AXUIElement? {
+    var seen = 0
+    func walk(_ e: AXUIElement, _ d: Int) -> AXUIElement? {
+      seen += 1; if seen > 4000 || d > 45 { return nil }
+      let role = axAttr(e, kAXRoleAttribute) as? String ?? ""
+      if role == "AXGroup", (axAttr(e, kAXDescriptionAttribute) as? String) == "Chat messages" { return nil }
+      if role == "AXTextArea", let r = axFrame(e), r.width >= 280, cocoa(r).minY < win.minY + win.height * 0.45,
+         axText(e).lowercased().contains("prompt") { return e }
+      for c in (axAttr(e, kAXChildrenAttribute) as? [AXUIElement]) ?? [] { if let r = walk(c, d + 1) { return r } }
+      return nil
+    }
+    for w in (axAttr(a, kAXWindowsAttribute) as? [AXUIElement]) ?? [] { if let r = walk(w, 0) { return r } }
+    return nil
+  }
+
+  func findWebArea(_ a: AXUIElement) -> AXUIElement? {
+    var seen = 0
+    func walk(_ e: AXUIElement, _ d: Int) -> AXUIElement? {
+      seen += 1; if seen > 400 || d > 25 { return nil }
+      if (axAttr(e, kAXRoleAttribute) as? String) == "AXWebArea" { return e }
+      for c in (axAttr(e, kAXChildrenAttribute) as? [AXUIElement]) ?? [] { if let r = walk(c, d + 1) { return r } }
+      return nil
+    }
+    for w in (axAttr(a, kAXWindowsAttribute) as? [AXUIElement]) ?? [] { if let r = walk(w, 0) { return r } }
+    return nil
+  }
+
+  func readPage(_ a: AXUIElement) {
+    if webArea == nil, Date().timeIntervalSince(lastAreaSearch) > 1.5 { lastAreaSearch = Date(); webArea = findWebArea(a) }
+    guard let w = webArea else { return }
+    let v = axAttr(w, kAXURLAttribute)
+    guard let u = (v as? URL) ?? (v as? String).flatMap(URL.init(string:)) else { webArea = nil; return }
+    if u.path != pagePath { pagePath = u.path; chatInput = nil; inputRect = nil; logEvent("page \(pagePath)") }
+  }
+  var chatId: String? {
+    let c = pagePath.split(separator: "/")
+    return c.count >= 2 && c[0] == "chat" ? String(c[1]) : nil
+  }
+
+  // A new task (new card id in the state file): it belongs to the conversation on screen.
+  func readCard() {
+    let path = FileManager.default.homeDirectoryForCurrentUser.path + "/.claude/progress-chat-state.json"
+    if let a = try? FileManager.default.attributesOfItem(atPath: path), let m = a[.modificationDate] as? Date, m != stateStamp {
+      stateStamp = m
+      if let d = FileManager.default.contents(atPath: path),
+         let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+         let card = j["card"] as? [String: Any], let id = card["id"] as? String, id != cardId {
+        cardId = id
+        cardStartedAt = (card["startedAt"] as? Double ?? 0) / 1000
+        if prefs.string(forKey: "taskCard") == id { taskChat = prefs.string(forKey: "taskChat") ?? "" }
+        else { taskChat = ""; prefs.set(id, forKey: "taskCard"); prefs.set("", forKey: "taskChat") }
+      }
+    }
+    // Not claimed yet: the first conversation seen within 2 min of the task start is its home.
+    if taskChat.isEmpty, !cardId.isEmpty, let c = chatId, Date().timeIntervalSince1970 - cardStartedAt < 120 {
+      taskChat = c; prefs.set(c, forKey: "taskChat"); logEvent("task \(cardId) lives in chat \(c)")
+    }
+  }
+
+  func applyCompact() {
+    let want = tab == "chat" && chatId != nil && !taskChat.isEmpty && chatId != taskChat
+    if want == compactNow { return }
+    compactNow = want
+    web.evaluateJavaScript("window.pfCompact && window.pfCompact(\(want))", completionHandler: nil)
+  }
+  func webView(_ w: WKWebView, didFinish n: WKNavigation!) {
+    if compactNow { web.evaluateJavaScript("window.pfCompact && window.pfCompact(true)", completionHandler: nil) }
+  }
+
+  func readTab(_ a: AXUIElement) -> String? {
+    if codeRadio == nil, Date().timeIntervalSince(lastSearch) > 1.5 {
+      lastSearch = Date(); codeRadio = findCodeRadio(a)
+      if codeRadio != nil { logEvent("found the Chat/Code switch") }
+    }
+    guard let r = codeRadio else { return nil }
+    guard let v = axAttr(r, kAXValueAttribute) else { codeRadio = nil; return nil }   // gone: search again
+    return ((v as? NSNumber)?.intValue ?? 0) == 1 ? "code" : "chat"
+  }
+
+  // The tab comes from Claude's Chat/Code switch; the Chat input frame (where the card goes)
+  // from the focused prompt box.
+  func axRefresh() {
+    guard AXIsProcessTrusted(), let app = NSRunningApplication.runningApplications(withBundleIdentifier: ANCHOR_BUNDLE).first else { return }
+    if app.processIdentifier != axPid {
+      axPid = app.processIdentifier
+      let a = AXUIElementCreateApplication(axPid)
+      AXUIElementSetMessagingTimeout(a, 0.2)
+      AXUIElementSetAttributeValue(a, "AXManualAccessibility" as CFString, kCFBooleanTrue)   // Electron: expose the page
+      axApp = a
+      logEvent("accessibility on for pid \(axPid)")
+    }
+    guard let a = axApp else { return }
+    maybeDump(a)
+    if let t = readTab(a), t != tab { tab = t; logEvent("tab \(tab)"); inputRect = nil; chatInput = nil }
+    readPage(a)
+    readCard()
+    applyCompact()
+    guard tab == "chat", let win = anchorFrame() else { return }
+    if chatInput == nil, Date().timeIntervalSince(lastInputSearch) > 1.5 {
+      lastInputSearch = Date(); chatInput = findChatInput(a, win)
+    }
+    guard let el = chatInput, let r = axFrame(el), r.width >= 280 else { chatInput = nil; return }
+    // The text line sits inside the input box (padding, + and send buttons): use the box.
+    var box = r
+    var up = axAttr(el, kAXParentAttribute)
+    for _ in 0..<8 {
+      guard let p = up else { break }
+      let pe = p as! AXUIElement
+      // Keep the outermost one that still hugs the text (the visible box with its border).
+      if let f = axFrame(pe), f.width >= box.width, f.width <= r.width + 80, f.height <= r.height + 120, f.contains(CGPoint(x: r.midX, y: r.midY)) { box = f }
+      up = axAttr(pe, kAXParentAttribute)
+    }
+    let c = cocoa(box)
+    if inputRect == nil || !inputRect!.equalTo(c) { inputRect = c; logEvent("chat input \(Int(c.minX)),\(Int(c.minY)) \(Int(c.width))x\(Int(c.height))") }
+  }
+
+  @objc func askAX() {
+    let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+    _ = AXIsProcessTrustedWithOptions(opts)
+  }
+
+  // Debug: while ~/.claude/progress-float-axdump exists, dump Claude's accessibility tree every 3 s.
+  func maybeDump(_ a: AXUIElement) {
+    let trigger = FileManager.default.homeDirectoryForCurrentUser.path + "/.claude/progress-float-axdump"
+    guard FileManager.default.fileExists(atPath: trigger), Date().timeIntervalSince(lastDump) > 3 else { return }
+    lastDump = Date(); dumps += 1
+    if dumps > 30 { try? FileManager.default.removeItem(atPath: trigger); dumps = 0; return }
+    let stamp = ISO8601DateFormatter().string(from: Date())
+    DispatchQueue.global(qos: .utility).async {
+      var out = "dump \(stamp)\n", n = 0
+      if let f = self.axAttr(a, kAXFocusedUIElementAttribute) {
+        let e = f as! AXUIElement
+        out += "FOCUSED \(self.axAttr(e, kAXRoleAttribute) ?? "" as AnyObject) \(self.axText(e)) \(self.axFrame(e) ?? .zero)\n"
+      }
+      func walk(_ e: AXUIElement, _ d: Int) {
+        n += 1; if n > 5000 || d > 45 { return }
+        let role = self.axAttr(e, kAXRoleAttribute) as? String ?? "?"
+        var val = (self.axAttr(e, kAXValueAttribute) as? String ?? "").replacingOccurrences(of: "\n", with: " ")
+        if val.count > 50 { val = String(val.prefix(50)) + "…" }
+        let sel = (self.axAttr(e, kAXSelectedAttribute) as? Bool) == true ? " SELECTED" : ""
+        let fr = self.axFrame(e).map { "\(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))x\(Int($0.height))" } ?? ""
+        var url = ""
+        if role == "AXWebArea" { url = " URL=" + ((self.axAttr(e, kAXURLAttribute) as? URL)?.absoluteString ?? (self.axAttr(e, kAXURLAttribute) as? String ?? "?")) }
+        out += String(repeating: " ", count: d) + "\(role) [\(self.axText(e).prefix(120))] '\(val)'\(sel) \(fr)\(url)\n"
+        for c in (self.axAttr(e, kAXChildrenAttribute) as? [AXUIElement]) ?? [] { walk(c, d + 1) }
+      }
+      for w in (self.axAttr(a, kAXWindowsAttribute) as? [AXUIElement]) ?? [] { walk(w, 0) }
+      let dir = FileManager.default.homeDirectoryForCurrentUser.path + "/Library/Logs/ProgressFloat"
+      try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+      try? out.write(toFile: dir + "/ax-\(stamp.replacingOccurrences(of: ":", with: "")).txt", atomically: true, encoding: .utf8)
+    }
+  }
+
+  func logEvent(_ s: String) {
+    let dir = FileManager.default.homeDirectoryForCurrentUser.path + "/Library/Logs/ProgressFloat"
+    try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    let line = "\(ISO8601DateFormatter().string(from: Date())) \(s)\n"
+    if let h = FileHandle(forWritingAtPath: dir + "/events.log") { h.seekToEndOfFile(); h.write(line.data(using: .utf8)!); h.closeFile() }
+    else { try? line.write(toFile: dir + "/events.log", atomically: true, encoding: .utf8) }
+  }
+
   func tick() {
+    axRefresh()
     updateShown()
     // A smaller height waits 1.5 s: lines that come and go while Claude works don't make it jump.
     if let s = shrinkTo, Date().timeIntervalSince(shrinkSince) > 1.5 { shrinkTo = nil; contentH = s; place(animate: true); return }
     guard attached, !userMoving, let a = anchorFrame() else { return }
-    if let l = lastAnchor, l.equalTo(a) { return }
+    if let l = lastAnchor, l.equalTo(a), lastInput == inputRect { return }
+    lastInput = inputRect
     place(animate: false)   // the Claude window moved: follow it exactly
   }
 

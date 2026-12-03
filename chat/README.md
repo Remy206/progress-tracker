@@ -52,6 +52,37 @@ Needs Node >= 22.6 (`--experimental-strip-types`) and the Xcode command line too
 
 Optional, open at login: a LaunchAgent that runs `/usr/bin/open -g -a "/absolute/path/to/chat/float/Progress Float.app"` with `RunAtLoad`.
 
+## Windows
+
+Progress Float for Windows lives in `float-win/`. Nothing to download: it is built with the C# compiler that ships with Windows, and it shows the card in a Microsoft Edge app window.
+
+- `ProgressFloat.exe` runs `server.mjs --http 4478`, opens the card in Edge (own profile in `%LOCALAPPDATA%\ProgressFloat\browser`) and puts that window inside a borderless host window. The host crops Edge's title bar, stays on top, has no taskbar button and never takes the focus.
+- It docks 8 px above the Chat input of the Claude window (the same spots as on macOS, scaled to the monitor's DPI) and follows the window when it moves or resizes.
+- Claude Desktop on Windows does not expose its page to UI Automation, so the window cannot read the Chat/Code switch or the page address. It relies on the Chat card instead (`~/.claude/progress-chat-vis.json`):
+  - `visible`: a card is on screen in the Chat, so the full card shows;
+  - `hidden` (Code tab, another view) or unknown: hidden;
+  - `gone` (another conversation, new chat): one line while a task runs, hidden when it is done.
+- It shows only while Claude (or the float itself) is the foreground window and Claude is not minimized.
+- The tray icon (green ring): left-click shows or hides the card. Right-click opens a menu to show or hide it, dock it for the sidebar open or collapsed, reload or quit.
+- Every card update relaunches it if it was quit (`server.mjs`, at most every 15 s; `PROGRESS_FLOAT_OFF=1` turns this off).
+- Settings (environment variables): `PROGRESS_FLOAT_BROWSER` (another Chromium browser), `PROGRESS_FLOAT_NODE`, `PROGRESS_FLOAT_CAPTION` (the title bar height in DIP, default 33), `PROGRESS_FLOAT_TEST="x,y,w"` (shows the card at that spot whatever Claude does, for testing).
+- Log: `%LOCALAPPDATA%\ProgressFloat\events.log`.
+
+Install:
+
+1. Put this folder next to the Claude Code plugin folder.
+2. Build: `powershell -ExecutionPolicy Bypass -File float-win\build.ps1`.
+3. Add the server to Claude Desktop's config. For the Microsoft Store app, the file is `%LOCALAPPDATA%\Claude-Data\claude_<id>\claude_desktop_config.json`; otherwise it is `%APPDATA%\Claude\claude_desktop_config.json`. Use forward slashes in the paths:
+   ```json
+   "mcpServers": {
+     "progress-chat": {
+       "command": "C:/Program Files/nodejs/node.exe",
+       "args": ["--experimental-strip-types", "--no-warnings", "C:/absolute/path/to/chat/server.mjs"]
+     }
+   }
+   ```
+4. Restart Claude Desktop and add the Chat preference from step 5 of the macOS install.
+
 ## Test without Claude Desktop
 
 ```bash

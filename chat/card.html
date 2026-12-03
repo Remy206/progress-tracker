@@ -106,6 +106,27 @@
   const notify = (method, params) => { if (!standalone) post({ jsonrpc: '2.0', method, params: params || {} }) }
   if (standalone) document.documentElement.classList.add('standalone')
 
+  // Progress Float for Windows (?pf=win): no WebKit bridge there, so the same messages go through
+  // the local server, and the window helper answers with compact / reload.
+  if (standalone && !window.webkit && new URLSearchParams(location.search).get('pf') === 'win') {
+    document.title = 'Progress Float'
+    document.documentElement.style.overflow = 'hidden'   // the window follows the card's height: no scrollbar
+    const pf = { size: 0, mode: 'work', wake: 0 }
+    let reloadSeen = null
+    window.webkit = { messageHandlers: {
+      size: { postMessage: h => { pf.size = h } },
+      mode: { postMessage: m => { pf.mode = m } },
+      wake: { postMessage: s => { pf.wake = s } },
+    } }
+    const sync = () => fetch('/float', { method: 'POST', headers: { 'content-type': 'application/json', 'x-progress-float': '1' }, body: JSON.stringify({ from: 'page', ...pf }) })
+      .then(r => r.json()).then(s => {
+        if (reloadSeen !== null && s.reload !== reloadSeen) location.reload()
+        reloadSeen = s.reload
+        if (window.pfCompact) window.pfCompact(!!s.compact)
+      }).catch(() => {})
+    setInterval(sync, 400)
+  }
+
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
   const svgImg = (svg, cls, alt) => svg ? `<img class="svg ${cls || ''}" alt="${esc(alt || '')}" src="data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}">` : ''
 

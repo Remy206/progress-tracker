@@ -453,7 +453,7 @@ function renderClaudeBar(vm) {
       <div class="pt-peer-head">
         ${!vm.isCompact && cb.mascotSvg ? `<span class="pt-mascot" role="img" aria-label="${esc(cb.mascotAlt)}">${cb.mascotSvg}</span>` : ''}
         <span class="pt-peer-title" title="${esc(cb.title)}">${esc(cb.title)}</span>
-        ${cb.badge ? `<span class="pt-peer-badge">${esc(cb.badge)}</span>` : ''}
+        ${cb.badge ? `<span class="pt-peer-badge" title="${esc(cb.badge)}">${esc(cb.badge)}</span>` : ''}
       </div>
       <div class="pt-peer-bar-row">
         ${!vm.isCompact && cb.barSvg ? `<div class="pt-peer-bar" role="img" aria-label="${esc(cb.pctText)}">${cb.barSvg}</div>` : ''}

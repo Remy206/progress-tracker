@@ -240,11 +240,12 @@ export function renderCardHtml(vm, opts = {}) {
     flex-direction: column;
     gap: 4px;
     min-width: 0;
+    overflow: hidden;
   }
   .pt-peer-card.is-bad { border-color: rgba(241,107,107,0.45); background: rgba(241,107,107,0.08); }
   .pt-peer-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .pt-peer-title { color: #f3b19a; font-weight: 600; font-size: 12px; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .pt-peer-badge { font-size: 10.5px; font-weight: 600; color: #f59e0b; background: rgba(245,158,11,0.14); border: 1px solid rgba(245,158,11,0.3); border-radius: 999px; padding: 1px 7px; white-space: nowrap; flex-shrink: 0; }
+  .pt-peer-badge { font-size: 10.5px; font-weight: 600; color: #f59e0b; background: rgba(245,158,11,0.14); border: 1px solid rgba(245,158,11,0.3); border-radius: 999px; padding: 1px 7px; white-space: nowrap; flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
   .pt-peer-bar-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .pt-peer-bar { flex: 0 0 min(240px, 100%); width: min(240px, 100%); height: 12px; border-radius: 999px; overflow: hidden; }
   .pt-peer-bar svg { display: block; width: 100%; height: 12px; border-radius: 999px; }
@@ -507,7 +508,7 @@ function renderClaudeBarBlock(cb) {
     '<div class="pt-peer-head">' +
       (cb.mascotSvg ? '<span class="pt-mascot" role="img" aria-label="' + escHtml(cb.mascotAlt || '') + '">' + cb.mascotSvg + '</span>' : '') +
       '<span class="pt-peer-title" title="' + escHtml(cb.title) + '">' + escHtml(cb.title) + '</span>' +
-      (cb.badge ? '<span class="pt-peer-badge">' + escHtml(cb.badge) + '</span>' : '') +
+      (cb.badge ? '<span class="pt-peer-badge" title="' + escHtml(cb.badge) + '">' + escHtml(cb.badge) + '</span>' : '') +
     '</div>' +
     '<div class="pt-peer-bar-row">' +
       (cb.barSvg ? '<div class="pt-peer-bar" role="img" aria-label="' + escHtml(cb.pctText || '') + '">' + cb.barSvg + '</div>' : '') +

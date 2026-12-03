@@ -557,6 +557,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     p.arguments = ["--experimental-strip-types", "--no-warnings", SERVER, "--http", String(PORT)]
     p.standardOutput = FileHandle.nullDevice
     p.standardError = FileHandle.nullDevice
+    // If the server stops (port taken, crash), start it again: the card would freeze otherwise.
+    p.terminationHandler = { [weak self] _ in
+      DispatchQueue.main.asyncAfter(deadline: .now() + 2) { guard let self, !self.quitting else { return }; self.logEvent("card server stopped: restarting"); self.startServer() }
+    }
     do { try p.run(); server = p } catch { NSLog("progress-float: server failed: \(error)") }
   }
 
@@ -596,8 +600,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
 
   @objc func toggle() { manualHidden = shown; updateShown() }
   @objc func reload() { load() }
-  @objc func quit() { NSApp.terminate(nil) }
-  func applicationWillTerminate(_ n: Notification) { server?.terminate() }
+  var quitting = false
+  @objc func quit() { quitting = true; NSApp.terminate(nil) }
+  func applicationWillTerminate(_ n: Notification) { quitting = true; server?.terminate() }
 }
 
 let app = NSApplication.shared

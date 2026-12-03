@@ -518,7 +518,7 @@ function send(obj) { process.stdout.write(JSON.stringify(obj) + '\n') }
 if (httpAt >= 0) {
   const port = Number(process.argv[httpAt + 1]) || 4478
   const http = await import('node:http')
-  http.createServer(async (req, res) => {
+  const server = http.createServer(async (req, res) => {
     try {
       if (req.method === 'POST' && req.url === '/call') {
         // The custom header blocks other web pages (no CORS preflight answer).
@@ -536,8 +536,16 @@ if (httpAt >= 0) {
       }
       res.writeHead(404); res.end()
     } catch (err) { log(err.stack || String(err)); res.writeHead(500); res.end() }
-  }).on('error', err => { log('http: ' + err.message); process.exit(err.code === 'EADDRINUSE' ? 0 : 1) })
-    .listen(port, '127.0.0.1', () => log(`floating card on http://127.0.0.1:${port}/`))
+  })
+  // The port can still be held for a moment by a server whose app was just quit: retry for 20 s.
+  let tries = 0
+  server.on('error', err => {
+    log('http: ' + err.message)
+    if (err.code === 'EADDRINUSE' && ++tries < 40) return setTimeout(() => server.listen(port, '127.0.0.1'), 500)
+    process.exit(1)
+  })
+  server.on('listening', () => log(`floating card on http://127.0.0.1:${port}/`))
+  server.listen(port, '127.0.0.1')
   // Progress Float quit or crashed: don't stay behind holding the port.
   setInterval(() => { if (process.ppid === 1) process.exit(0) }, 3000).unref()
 } else {

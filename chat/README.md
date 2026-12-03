@@ -23,6 +23,7 @@ Claude Desktop's Chat only offers `inline` and `fullscreen` display modes for MC
   - the page address: hidden on the new-chat page (`/new`), projects or settings; shown only in a conversation (`/chat/<id>`);
   - the Chat input box: the card sits 8 pt above it, exactly as wide, and follows the sidebar and a multi-line input;
   - the conversation where the current task started: full card there, a one-line card (critter, bar, %, task) in other conversations.
+  - when the task is done (and while idle) the card folds to one line in the empty margin right of the input, so it never covers the answer you are reading (above the input if the margin is under 260 pt).
 - Without Accessibility it docks at measured spots above the Chat input and follows the Claude window, but cannot tell Chat from Code.
 - It also hides when another app is in front or Claude is on another Space, with a short fade.
 - Drag it by the top strip. Dropped on the Claude window, it keeps that spot relative to the window (near the input it snaps back onto it). Dropped outside, it stays where you put it.

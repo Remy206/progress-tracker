@@ -87,6 +87,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
   var cardStartedAt: Double = 0
   var stateStamp: Date?
   var compactNow = false
+  var resting = false             // the task is done (or idle): one line, beside the input
+  var snapNextSize = false
   var lastInputSearch = Date.distantPast
   var lastDump = Date.distantPast
   var dumps = 0
@@ -98,6 +100,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     let conf = WKWebViewConfiguration()
     conf.userContentController.add(self, name: "size")
     conf.userContentController.add(self, name: "wake")
+    conf.userContentController.add(self, name: "mode")
     if #available(macOS 14.0, *) { conf.preferences.inactiveSchedulingPolicy = .none }
     web = FirstClickWebView(frame: .zero, configuration: conf)
     web.navigationDelegate = self
@@ -197,6 +200,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
   func dockedFrame(_ a: NSRect, h: CGFloat) -> NSRect {
     // Exact: on the Chat input itself (follows the sidebar and a multi-line input), unless the
     // user put the card somewhere else on the window.
+    // One line: in the empty margin right of the input when there is room (covers no text).
+    if compactNow, tab == "chat", let r = inputRect, a.intersects(r), dy == DEF_DY, SPOTS.contains(dx) {
+      let gx = r.maxX + 12, gw = min(400, a.maxX - gx - 12)
+      if gw >= 260 { return NSRect(x: round(gx), y: round(r.maxY - min(h, 64)), width: round(gw), height: min(h, 64)) }
+    }
     if tab == "chat", let r = inputRect, a.intersects(r), dy == DEF_DY, SPOTS.contains(dx) {
       let hh = min(h, max(120, a.maxY - r.maxY - 48))
       return NSRect(x: round(r.minX), y: round(r.maxY + 8), width: round(r.width), height: hh)
@@ -377,10 +385,13 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
   }
 
   func applyCompact() {
-    let want = tab == "chat" && chatId != nil && !taskChat.isEmpty && chatId != taskChat
+    let otherChat = tab == "chat" && chatId != nil && !taskChat.isEmpty && chatId != taskChat
+    let want = otherChat || resting
     if want == compactNow { return }
     compactNow = want
+    snapNextSize = true
     web.evaluateJavaScript("window.pfCompact && window.pfCompact(\(want))", completionHandler: nil)
+    lastAnchor = nil   // re-place at once
   }
   func webView(_ w: WKWebView, didFinish n: WKNavigation!) {
     if compactNow { web.evaluateJavaScript("window.pfCompact && window.pfCompact(true)", completionHandler: nil) }
@@ -563,9 +574,15 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
 
   func userContentController(_ u: WKUserContentController, didReceive m: WKScriptMessage) {
     // A new card update arrived: a window the user closed comes back.
+    if m.name == "mode" {
+      let r = (m.body as? String) == "rest"
+      if r != resting { resting = r; logEvent(r ? "task done: one line" : "task running: full card"); applyCompact() }
+      return
+    }
     if m.name == "wake" { if NSApp.isHidden { NSApp.unhide(nil) }; manualHidden = false; updateShown(); return }
     guard let raw = (m.body as? NSNumber)?.doubleValue else { return }
     let h = CGFloat(raw)
+    if snapNextSize { snapNextSize = false; shrinkTo = nil; contentH = h; place(animate: true); return }
     if h > contentH + 0.5 {
       // Growing: at once (nothing gets cut), smoothly.
       shrinkTo = nil; contentH = h; place(animate: true)

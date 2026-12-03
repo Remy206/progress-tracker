@@ -253,6 +253,8 @@
       const st = r && r.structuredContent
       if (!st) return
       lastMode = draw(st)
+      // Progress Float: 'rest' (task done or idle) folds it to one line beside the input, so it never hides the answer.
+      try { window.webkit.messageHandlers.mode.postMessage(st.view && (st.view.idle || st.view.isDone) ? 'rest' : 'work') } catch {}
       // Floating window: a new update (new task or step) brings a closed window back.
       if (standalone && typeof st.latestSeq === 'number') {
         if (seenSeq !== null && st.latestSeq > seenSeq) { try { window.webkit.messageHandlers.wake.postMessage(st.latestSeq) } catch {} }

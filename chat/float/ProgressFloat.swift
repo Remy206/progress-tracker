@@ -500,9 +500,15 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     place(animate: false)   // the Claude window moved: follow it exactly
   }
 
+  var dragStart = NSPoint.zero
   func dragging(_ down: Bool) {
-    if down { userMoving = true; return }
+    if down { userMoving = true; dragStart = panel.frame.origin; return }
     userMoving = false
+    let o = panel.frame.origin
+    // A click that did not move the window changes nothing.
+    if abs(o.x - dragStart.x) < 3 && abs(o.y - dragStart.y) < 3 { place(animate: false); return }
+    // The one-line spot is automatic: never save it as the card's place, go back to it.
+    if compactNow { lastAnchor = nil; place(animate: true); return }
     dropped()
   }
 

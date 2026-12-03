@@ -262,8 +262,9 @@
     if (h !== lastH) {
       lastH = h
       notify('ui/notifications/size-changed', { width: Math.ceil(document.documentElement.scrollWidth), height: h })
-      try { window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.size && window.webkit.messageHandlers.size.postMessage(h) } catch {}
     }
+    // Progress Float: every tick, so a missed message never leaves the window at a wrong height.
+    try { window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.size && window.webkit.messageHandlers.size.postMessage(h) } catch {}
   }
   if (window.ResizeObserver) new ResizeObserver(sendSize).observe(document.documentElement)
 

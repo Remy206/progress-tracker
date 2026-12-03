@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Progress card</title>
+<style>
+  :root {
+    --pc-text: var(--color-text-primary, #1f1e1d);
+    --pc-dim: var(--color-text-secondary, #73726c);
+    --pc-faint: var(--color-text-tertiary, #9a998f);
+    --pc-border: var(--color-border-tertiary, rgba(31, 30, 29, .15));
+    --pc-hover: var(--color-background-secondary, rgba(31, 30, 29, .05));
+    --pc-success: #22c55e;
+    --pc-error: var(--color-text-danger, #ef4444);
+    --pc-amber: #F59E0B;
+    --pc-font: var(--font-sans, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif);
+    --pc-mono: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+    --pc-bg: var(--color-background-primary, #ffffff);
+    color-scheme: light;
+  }
+  html[data-theme="dark"] {
+    --pc-text: var(--color-text-primary, #f5f4ef);
+    --pc-dim: var(--color-text-secondary, #a6a59e);
+    --pc-faint: var(--color-text-tertiary, #7c7b74);
+    --pc-border: var(--color-border-tertiary, rgba(245, 244, 239, .14));
+    --pc-hover: var(--color-background-secondary, rgba(255, 255, 255, .06));
+    --pc-bg: var(--color-background-primary, #262624);
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--pc-bg); color: var(--pc-text); font-family: var(--pc-font); -webkit-font-smoothing: antialiased; }
+  html.standalone #root { padding: 30px 12px 10px; }
+  /* Grip in the drag strip (the window moves from the top 30 px). */
+  html.standalone body::before { content: ''; position: fixed; top: 12px; left: 50%; width: 36px; height: 4px; margin-left: -18px; border-radius: 2px; background: var(--pc-dim); opacity: .35; }
+  #root { padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
+  .row { display: flex; flex-direction: row; align-items: center; gap: 8px; min-width: 0; }
+  .col { display: flex; flex-direction: column; min-width: 0; }
+  .grow { flex: 1 1 auto; min-width: 0; }
+  .noshrink { flex-shrink: 0; }
+  .title { font-size: 15px; font-weight: 700; line-height: 1.3; }
+  .heading { font-size: 13px; line-height: 1.45; }
+  .foot { font-size: 11.5px; line-height: 1.45; }
+  .bold { font-weight: 700; }
+  .dim { color: var(--pc-dim); }
+  .ok { color: var(--pc-success); }
+  .bad { color: var(--pc-error); }
+  .amber { color: var(--pc-amber); }
+  .trunc { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .wrap { white-space: normal; overflow-wrap: anywhere; }
+  .pre { white-space: pre; }
+  .tab { font-variant-numeric: tabular-nums; }
+  .ultra { color: #C9A2FF; }
+  img.svg { display: block; }
+  img.critter { width: 56px; height: 36px; }
+  img.critter-sm { width: 28px; height: 18px; }
+  .bar { flex: 1 1 320px; max-width: 320px; min-width: 70px; height: 18px; }
+  .strip { flex: 0 1 380px; min-width: 120px; height: 10px; }
+  .mini { width: 64px; height: 6px; flex-shrink: 0; }
+  button {
+    font: inherit; font-size: 12px; color: var(--pc-text); background: transparent; cursor: pointer;
+    border: 1px solid var(--pc-border); border-radius: 999px; padding: 2px 10px; line-height: 1.5;
+  }
+  button:hover { background: var(--pc-hover); }
+  button.plain { border-color: transparent; padding: 2px 6px; }
+  button.primary { background: var(--pc-text); color: var(--color-background-primary, #fff); border-color: transparent; }
+  html[data-theme="dark"] button.primary { color: #1f1e1d; }
+  .section { margin-top: 4px; }
+  .tile { display: flex; align-items: center; gap: 8px; border: 1px solid var(--pc-border); border-radius: 10px; padding: 4px 8px; }
+  .tile:hover { background: var(--pc-hover); }
+  .badge { font-size: 10.5px; font-weight: 700; color: #0b0f19; padding: 1px 6px; border-radius: 4px; flex-shrink: 0; }
+  .link { cursor: pointer; }
+  .link:hover { text-decoration: underline; }
+  .closed { padding: 2px 12px; }
+  .missing { opacity: .55; }
+</style>
+</head>
+<body>
+<div id="root"><div class="heading dim">…</div></div>
+<script>
+(() => {
+  const root = document.getElementById('root')
+  let nextId = 1
+  const pending = new Map()
+  let mine = null          // {cardId, seq} of this card instance
+  let lastView = null
+  let open = false
+  let timer = null
+  let stopAt = 0
+
+  const post = msg => window.parent.postMessage(msg, '*')
+  // Standalone: the floating window (Progress Float.app) loads this page from the local server, no MCP host.
+  const standalone = window.parent === window
+  const rpcHost = (method, params) => new Promise((resolve, reject) => {
+    const id = nextId++
+    pending.set(id, { resolve, reject })
+    post({ jsonrpc: '2.0', id, method, params })
+    setTimeout(() => { if (pending.has(id)) { pending.delete(id); reject(new Error('timeout ' + method)) } }, 15000)
+  })
+  const rpcLocal = (method, params) => method === 'tools/call'
+    ? fetch('/call', { method: 'POST', headers: { 'content-type': 'application/json', 'x-progress-float': '1' }, body: JSON.stringify(params) }).then(r => r.json())
+    : Promise.resolve({})
+  const rpc = standalone ? rpcLocal : rpcHost
+  const notify = (method, params) => { if (!standalone) post({ jsonrpc: '2.0', method, params: params || {} }) }
+  if (standalone) document.documentElement.classList.add('standalone')
+
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+  const svgImg = (svg, cls, alt) => svg ? `<img class="svg ${cls || ''}" alt="${esc(alt || '')}" src="data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}">` : ''
+
+  function applyContext(ctx) {
+    if (!ctx) return
+    hostCtx = Object.assign(hostCtx || {}, ctx)
+    if (ctx.theme) { hostTheme = ctx.theme; setTheme() }
+    if (Array.isArray(ctx.availableDisplayModes)) canPip = ctx.availableDisplayModes.includes('pip')
+    if (ctx.displayMode) isPip = ctx.displayMode === 'pip'
+    const vars = ctx.styles && ctx.styles.variables
+    if (vars) for (const k of Object.keys(vars)) if (vars[k]) document.documentElement.style.setProperty(k, vars[k])
+    const fonts = ctx.styles && ctx.styles.css && ctx.styles.css.fonts
+    if (fonts && !document.getElementById('host-fonts')) { const st = document.createElement('style'); st.id = 'host-fonts'; st.textContent = fonts; document.head.appendChild(st) }
+  }
+  let hostTheme = ''
+  let hostCtx = null
+  const mq = window.matchMedia ? matchMedia('(prefers-color-scheme: dark)') : null
+  const setTheme = () => { document.documentElement.dataset.theme = hostTheme || (mq && mq.matches ? 'dark' : 'light') }
+  setTheme()
+  if (mq && mq.addEventListener) mq.addEventListener('change', setTheme)
+
+  function stepRow(r) {
+    const cur = r.state === 'in_progress', done = r.state === 'completed'
+    return `<div class="${cur ? 'heading bold amber' : 'foot dim'} ${done ? 'ok' : ''} trunc pre">${esc(r.text)}</div>`
+  }
+
+  function codeBlock(v) {
+    if (!v.code || !v.code.length) return ''
+    return `<div class="col section"><div class="heading bold">${esc(v.codeHead)}</div>` +
+      v.code.map(c => `<div class="row">${svgImg(c.mascot, 'noshrink critter-sm', '')}${svgImg(c.bar, 'mini', c.pct + '%')}<div class="heading trunc">${esc(c.pct + '% · ' + c.text)}</div></div>`).join('') + `</div>`
+  }
+  function filesBlock(v) {
+    if (!v.files || !v.files.length) return ''
+    const L = v.labels
+    return `<div class="col section" style="gap:4px">` + v.files.map((f, i) => `<div class="tile ${f.missing ? 'missing' : ''}"><span class="badge" style="background:${esc(f.color)}">${esc(f.badge)}</span>` +
+      `<div class="col grow"><div class="heading bold trunc link" data-act="open" data-i="${i}">${esc(f.title)}</div><div class="foot dim trunc">${esc(f.sub)}</div></div>` +
+      `<div class="row noshrink" style="gap:2px"><button class="primary" data-act="open" data-i="${i}">${esc(L.open)}</button>` +
+      (f.isDir ? '' : `<button class="plain" data-act="folder" data-i="${i}" title="Folder">📂</button>`) +
+      `<button class="plain" data-act="copypath" data-i="${i}" title="Copy path">⧉</button></div></div>`).join('') + `</div>`
+  }
+  let canPip = false, isPip = false
+
+  function draw(state) {
+    const v = state.view
+    // Only the newest card in the chat stays live; an older one closes to one line (no spam, no restart).
+    if (mine && mine.seq && state.viewSeq && mine.seq < state.viewSeq) {
+      const s = state.mine
+      root.className = 'closed'
+      root.innerHTML = `<div class="heading dim trunc">↓ ${esc(s ? s.project || s.line : 'Progress')}</div>`
+      return 'closed'
+    }
+    if (!v) { root.innerHTML = '<div class="heading dim">…</div>'; return 'idle' }
+    lastView = v
+    root.className = ''
+    const L = v.labels
+    const pinBtn = canPip ? `<button class="plain" data-act="pip">${esc(isPip ? '⤓' : '📌 ' + (L.pin || 'Pin'))}</button>` : ''
+    let h = ''
+    if (v.idle) {
+      h += `<div class="row">${svgImg(v.mascot, 'noshrink critter', 'sleeping critter')}<div class="col grow"><div class="title trunc dim">${esc(v.title)}</div>`
+      if (v.status) h += `<div class="heading dim trunc">${esc(v.status)}</div>`
+      h += `</div><div class="row noshrink">${pinBtn}</div></div>`
+      h += codeBlock(v) + filesBlock(v)
+      root.innerHTML = h
+      return 'idle'
+    }
+    h += `<div class="row"><div class="col grow"><div class="title trunc">${esc(v.title)}</div></div>`
+    h += `<div class="row noshrink">${pinBtn}${v.saidFull ? `<button class="plain" data-act="copy">${esc(L.copy)}</button>` : ''}<button data-act="toggle">${esc(open ? L.hide : L.details)}</button></div></div>`
+    h += `<div class="row">${svgImg(v.mascot, 'noshrink critter', 'critter')}`
+    h += `<img class="svg bar" alt="${esc(v.pct)}" src="data:image/svg+xml;charset=utf-8,${encodeURIComponent(v.bar)}">`
+    h += `<div class="title ${v.isBad ? 'bad' : 'ok'} noshrink">${esc(v.pct)}</div>`
+    if (v.timeMeta) h += `<div class="heading dim tab noshrink" style="white-space:nowrap">${esc(v.timeMeta)}</div>`
+    h += `</div>`
+    h += `<div class="col"><div class="heading ${v.stalled ? 'amber' : 'dim'} wrap">${esc(v.status)}</div>`
+    if (v.telemetry) h += `<div class="foot dim trunc">${esc(v.telemetry)}</div>`
+    if (v.said) h += `<div class="heading wrap">${esc(v.said)}</div>`
+    h += `</div>`
+    if (v.showSteps) {
+      h += `<div class="col"><div class="row"><img class="svg strip" alt="${esc(v.stepHead)}" src="data:image/svg+xml;charset=utf-8,${encodeURIComponent(v.strip)}"><div class="foot dim trunc">${esc(v.stepHead)}</div></div>`
+      if (!open) h += v.folded.map(stepRow).join('')
+      h += `</div>`
+    }
+    h += codeBlock(v)
+    if (v.renders.length) {
+      if (v.rendersDoneLine && !open) h += `<div class="heading dim trunc">${esc(v.rendersDoneLine)}</div>`
+      else {
+        h += `<div class="col section"><div class="heading bold">${esc(v.rendersHead)} <span class="dim" style="font-weight:400">${esc(v.rendersRunning)}</span></div>`
+        h += v.renders.map(r => `<div class="row">${svgImg(r.bar, 'mini', r.pct + '%')}<div class="heading trunc ${r.failed ? 'bad' : r.done ? 'dim' : ''}">${esc(r.text)}</div></div>`).join('')
+        h += `</div>`
+      }
+    }
+    h += filesBlock(v)
+    if (open) {
+      h += `<div class="col section"><div class="heading bold">Plan</div>${v.allSteps.map(stepRow).join('')}</div>`
+      if (v.details.length) h += `<div class="col section">${v.details.map(d => `<div class="foot dim trunc">${esc(d)}</div>`).join('')}</div>`
+      h += `<div class="row section"><button class="plain foot dim" data-act="toggle">▴ ${esc(L.hide)}</button></div>`
+    }
+    root.innerHTML = h
+    return v.isDone ? 'done' : 'live'
+  }
+
+  async function copy(text) {
+    try { await navigator.clipboard.writeText(text); return } catch {}
+    const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select()
+    try { document.execCommand('copy') } catch {} ta.remove()
+  }
+
+  root.addEventListener('click', ev => {
+    const el = ev.target.closest('[data-act]'); if (!el) return
+    if (!lastView && el.dataset.act !== 'pip') return
+    const act = el.dataset.act, f = lastView.files[Number(el.dataset.i)]
+    if (act === 'pip') { rpc('ui/request-display-mode', { mode: isPip ? 'inline' : 'pip' }).then(r => { isPip = !!r && r.mode === 'pip'; refresh() }).catch(() => {}); return }
+    if (act === 'toggle') { open = !open; refresh() }
+    else if (act === 'copy') copy(lastView.saidFull)
+    else if (act === 'copypath' && f) copy(f.path)
+    else if ((act === 'open' || act === 'folder') && f) rpc('tools/call', { name: 'progress_open', arguments: { path: f.path, folder: act === 'folder' } }).catch(() => {})
+  })
+
+  let sentCtx = false
+  let seenSeq = null
+  async function refresh() {
+    if (!mine) return
+    try {
+      const args = { cardId: mine.cardId, seq: mine.seq }
+      if (!sentCtx) { sentCtx = true; args.ctx = { modes: hostCtx && hostCtx.availableDisplayModes, mode: hostCtx && hostCtx.displayMode, theme: hostCtx && hostCtx.theme, platform: hostCtx && hostCtx.platform, vars: hostCtx && hostCtx.styles && hostCtx.styles.variables ? Object.keys(hostCtx.styles.variables).length : 0, sys: mq && mq.matches ? 'dark' : 'light', hadResult: !!mine } }
+      const r = await rpc('tools/call', { name: 'progress_state', arguments: args })
+      const st = r && r.structuredContent
+      if (!st) return
+      lastMode = draw(st)
+      // Floating window: a new update (new task or step) brings a closed window back.
+      if (standalone && typeof st.latestSeq === 'number') {
+        if (seenSeq !== null && st.latestSeq > seenSeq) { try { window.webkit.messageHandlers.wake.postMessage(st.latestSeq) } catch {} }
+        seenSeq = st.latestSeq
+      }
+      sendSize()
+    } catch (e) { /* host busy: try next tick */ }
+  }
+  let lastMode = 'live'
+  async function loop() {
+    await refresh()
+    if (lastMode === 'closed') { timer = null; return }
+    timer = setTimeout(loop, lastMode === 'idle' ? 4000 : 1500)
+  }
+
+  function start(result) {
+    const sc = (result && result.structuredContent) || {}
+    // No result from the host: show the current card live rather than an empty box.
+    mine = sc.seq ? { cardId: sc.cardId, seq: sc.seq } : { cardId: '', seq: 0 }
+    if (sc.view) { draw({ view: sc.view, latestSeq: sc.seq, currentCardId: sc.cardId, mine: null }); sendSize() }
+    if (!timer) loop()
+  }
+
+  let lastH = 0
+  function sendSize() {
+    const h = Math.ceil(document.documentElement.getBoundingClientRect().height)
+    if (h !== lastH) {
+      lastH = h
+      notify('ui/notifications/size-changed', { width: Math.ceil(document.documentElement.scrollWidth), height: h })
+      try { window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.size && window.webkit.messageHandlers.size.postMessage(h) } catch {}
+    }
+  }
+  if (window.ResizeObserver) new ResizeObserver(sendSize).observe(document.documentElement)
+
+  window.addEventListener('message', ev => {
+    const m = ev.data
+    if (!m || m.jsonrpc !== '2.0') return
+    if (m.id != null && pending.has(m.id) && (m.result !== undefined || m.error)) {
+      const p = pending.get(m.id); pending.delete(m.id)
+      m.error ? p.reject(m.error) : p.resolve(m.result)
+      return
+    }
+    switch (m.method) {
+      case 'ui/notifications/tool-result': start(m.params); break
+      case 'ui/notifications/host-context-changed': applyContext(m.params); if (m.params && m.params.displayMode) { isPip = m.params.displayMode === 'pip'; refresh() } break
+      case 'ui/resource-teardown': if (timer) clearTimeout(timer); timer = null; lastMode = 'closed'; post({ jsonrpc: '2.0', id: m.id, result: {} }); break
+      case 'ping': if (m.id != null) post({ jsonrpc: '2.0', id: m.id, result: {} }); break
+    }
+  })
+
+  if (standalone) { start(null) } else setTimeout(() => { if (!mine) start(null) }, 3000)
+
+  if (!standalone) rpc('ui/initialize', {
+    protocolVersion: '2026-01-26',
+    appInfo: { name: 'progress-chat', version: '0.3.0' },
+    clientInfo: { name: 'progress-chat', version: '0.3.0' },
+    appCapabilities: { availableDisplayModes: ['inline', 'pip', 'fullscreen'] },
+    capabilities: {},
+  }).then(r => { applyContext(r && r.hostContext); notify('ui/notifications/initialized', {}); sendSize() })
+    .catch(() => notify('ui/notifications/initialized', {}))
+})()
+</script>
+</body>
+</html>

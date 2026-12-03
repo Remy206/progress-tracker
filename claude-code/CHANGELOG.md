@@ -1,3 +1,7 @@
+## 0.36.1 (2026-12-03)
+- Ticker: the card's clock keeps ticking while idle, so "x min ago" texts stay current.
+- New sibling folder `chat/`: the same card for the Claude Desktop Chat tab, plus Progress Float (always-on-top window).
+
 ## 0.35.0 (2026-11-15)
 - **Bidirectional Cross-App Sync (Claude <-> Antigravity IDE & Gemini 4 Carbon)**:
   - **Claude Session Live Export (`claude-session-live.json`)**: `flushClaudeSessionLive()` broadcasts active steps, model badge, % progress, and completion/error state to `~/.claude/claude-session-live.json` so Antigravity Desktop displays Claude Code live even for native Claude Desktop/CLI sessions.

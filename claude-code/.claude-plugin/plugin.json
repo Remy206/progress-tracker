@@ -1,1 +1,1 @@
-{ "name": "progress-tracker", "version": "0.36.0", "license": "MIT", "author": { "name": "Remy" }, "description": "Progress card inside the chat: live bar per request, Claude workers/agents, loaded skills, aligned critter, smart pinned files, run summary", "types": "./types/index.d.ts" }
+{ "name": "progress-tracker", "version": "0.36.1", "license": "MIT", "author": { "name": "Remy" }, "description": "Progress card inside the chat: live bar per request, Claude workers/agents, loaded skills, aligned critter, smart pinned files, run summary", "types": "./types/index.d.ts" }

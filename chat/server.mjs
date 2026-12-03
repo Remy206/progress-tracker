@@ -23,6 +23,7 @@ const FLOAT_APP = process.env.PROGRESS_FLOAT_APP || path.join(HERE, 'float', 'Pr
 const IDLE_AFTER_DONE_MS = 20 * 1000
 const httpAt = process.argv.indexOf('--http')
 const STATE_FILE = process.env.PROGRESS_CHAT_STATE || path.join(HOME, '.claude', 'progress-chat-state.json')
+const VIS_FILE = process.env.PROGRESS_CHAT_VIS || path.join(HOME, '.claude', 'progress-chat-vis.json')
 
 // ---------- shared pieces from the Code plugin (fallbacks if they cannot load) ----------
 let M = null
@@ -453,6 +454,13 @@ function callTool(name, args = {}) {
       : { content: [{ type: 'text', text }] }
   }
   if (name === 'progress_state') {
+    if (args.vis) {
+      // The Chat card's visibility, read by Progress Float (hidden = Code tab or Claude out of sight).
+      const v = String(args.vis).slice(0, 12)
+      try { const tmp = VIS_FILE + '.tmp' + process.pid; fs.writeFileSync(tmp, JSON.stringify({ vis: v, at: Number(args.at) || Date.now() })); fs.renameSync(tmp, VIS_FILE) } catch {}
+      log('chat visibility: ' + v)
+      return { content: [{ type: 'text', text: 'ok' }] }
+    }
     if (args.ctx) log('view host context: ' + JSON.stringify(args.ctx).slice(0, 400))
     const mine = snaps.get(Number(args.seq)) || null
     return { content: [{ type: 'text', text: 'ok' }], structuredContent: { latestSeq: seq, viewSeq, currentCardId: card?.id ?? null, mine, view: view(now) } }
@@ -530,6 +538,8 @@ if (httpAt >= 0) {
     } catch (err) { log(err.stack || String(err)); res.writeHead(500); res.end() }
   }).on('error', err => { log('http: ' + err.message); process.exit(err.code === 'EADDRINUSE' ? 0 : 1) })
     .listen(port, '127.0.0.1', () => log(`floating card on http://127.0.0.1:${port}/`))
+  // Progress Float quit or crashed: don't stay behind holding the port.
+  setInterval(() => { if (process.ppid === 1) process.exit(0) }, 3000).unref()
 } else {
   const rl = createInterface({ input: process.stdin })
   rl.on('line', line => {

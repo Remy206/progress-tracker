@@ -222,6 +222,15 @@
     else if ((act === 'open' || act === 'folder') && f) rpc('tools/call', { name: 'progress_open', arguments: { path: f.path, folder: act === 'folder' } }).catch(() => {})
   })
 
+  // Tell Progress Float whether the Chat is on screen: Claude Desktop hides the Chat view when you
+  // switch to the Code tab, which fires visibilitychange here. 'gone' = this card left the page
+  // (other conversation), which must not hide the window.
+  if (!standalone) {
+    const reportVis = v => { try { rpc('tools/call', { name: 'progress_state', arguments: { vis: v, at: Date.now() } }).catch(() => {}) } catch {} }
+    document.addEventListener('visibilitychange', () => reportVis(document.visibilityState))
+    window.addEventListener('pagehide', () => reportVis('gone'))
+    setTimeout(() => reportVis(document.visibilityState), 0)
+  }
   let sentCtx = false
   let seenSeq = null
   async function refresh() {

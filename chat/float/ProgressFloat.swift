@@ -5,7 +5,9 @@
 // Placement: like the band above the prompt in Claude Code. By default the window sits just
 // above the Chat input of the Claude window and follows that window when it moves or resizes.
 // Drag it by the top strip: dropped on the Claude window it stays at that spot relative to the
-// window (near the default spot it snaps back into it); dropped elsewhere it stays put.
+// window (near the input spot, sidebar open or collapsed, it snaps exactly onto it)
+// It shows only while the Claude Chat is in front: it fades out in the Code tab (Claude Code has
+// its own card), in other apps and on other Spaces, and fades back in when you return.; dropped elsewhere it stays put.
 import Cocoa
 import WebKit
 
@@ -17,10 +19,15 @@ let SERVER = ENV["PROGRESS_CHAT_SERVER"]
 let NODE = ["/usr/local/bin/node", "/opt/homebrew/bin/node"].first { FileManager.default.isExecutableFile(atPath: $0) } ?? "/usr/local/bin/node"
 // The app whose window the card docks to.
 let ANCHOR_APP = ENV["PROGRESS_FLOAT_ANCHOR_APP"] ?? "Claude"
+let ANCHOR_BUNDLE = ENV["PROGRESS_FLOAT_ANCHOR_BUNDLE"] ?? "com.anthropic.claudefordesktop"
+// Written by the Chat card (server.mjs): "hidden" when the Chat is out of sight (Code tab).
+let VIS_FILE = ENV["PROGRESS_CHAT_VIS"] ?? (FileManager.default.homeDirectoryForCurrentUser.path + "/.claude/progress-chat-vis.json")
 
-// Default spot, measured on Claude Desktop: chat column centred right of the 48 pt sidebar rail,
-// card bottom 144 pt above the window bottom (just above the input box), column width.
-let DEF_DX: CGFloat = 24, DEF_DY: CGFloat = 144, DEF_W: CGFloat = 766
+// Spots measured on Claude Desktop's Chat: the input box (766 pt wide) is centred in the area
+// right of the sidebar (open: 278 pt, centre +139; collapsed: 48 pt rail, centre +24), and its
+// top is 82 pt above the window bottom. The card sits 8 pt above it, as wide as the input.
+let SPOTS: [CGFloat] = [139, 24]        // dx for sidebar open / collapsed
+let DEF_DX: CGFloat = SPOTS[0], DEF_DY: CGFloat = 90, DEF_W: CGFloat = 766
 let SNAP: CGFloat = 48          // dropped this close to the default spot: snap into it
 let DRAG_H: CGFloat = 30
 
@@ -57,6 +64,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
   var shrinkTo: CGFloat?          // a smaller height waiting to be confirmed
   var shrinkSince = Date()
   var lastAnchor: NSRect?
+  // Visibility: only over the Claude Chat. Fades out in the Code tab, in other apps, off-Space.
+  var shown = true
+  var manualHidden = false        // ✕ or the menu: back at the next card update
+  var chatVis = ""
+  var visStamp: Date?
 
   func applicationDidFinishLaunching(_ n: Notification) {
     startServer()
@@ -84,6 +96,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
     panel.minSize = NSSize(width: 300, height: 70)
     panel.delegate = self
+    panel.alphaValue = 0
+    shown = false
     let root = NSView(frame: NSRect(origin: .zero, size: start.size))
     web.frame = root.bounds
     web.autoresizingMask = [.width, .height]
@@ -95,7 +109,6 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     panel.contentView = root
     contentH = start.height
     place(animate: false)
-    panel.orderFrontRegardless()
 
     status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     status.button?.title = "◉"
@@ -112,6 +125,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     // Follow the Claude window (moves, resizes, other screen). Runs during drags too.
     let t = Timer(timeInterval: 0.12, repeats: true) { [weak self] _ in self?.tick() }
     RunLoop.main.add(t, forMode: .common)
+    NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in self?.updateShown() }
+    NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.updateShown() }
+    updateShown()
 
     load()
   }
@@ -192,7 +208,44 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     panel.frameRect(forContentRect: NSRect(x: 0, y: 0, width: 100, height: max(content, 60))).height
   }
 
+  // MARK: visibility
+
+  func readVis() {
+    guard let a = try? FileManager.default.attributesOfItem(atPath: VIS_FILE), let m = a[.modificationDate] as? Date else { chatVis = ""; return }
+    if m == visStamp { return }
+    visStamp = m
+    if let d = FileManager.default.contents(atPath: VIS_FILE),
+       let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] { chatVis = j["vis"] as? String ?? "" }
+  }
+
+  func wantShown() -> Bool {
+    if manualHidden { return false }
+    guard let front = NSWorkspace.shared.frontmostApplication,
+          front.bundleIdentifier == ANCHOR_BUNDLE || front.localizedName == ANCHOR_APP else { return false }
+    if attached && anchorFrame() == nil { return false }
+    return chatVis != "hidden"
+  }
+
+  func updateShown() {
+    readVis()
+    let want = wantShown()
+    if want == shown { return }
+    shown = want
+    if want {
+      place(animate: false)
+      panel.orderFrontRegardless()
+      NSAnimationContext.runAnimationGroup { c in c.duration = 0.18; panel.animator().alphaValue = 1 }
+    } else {
+      NSAnimationContext.runAnimationGroup({ c in c.duration = 0.14; panel.animator().alphaValue = 0 },
+                                           completionHandler: { if !self.shown { self.panel.orderOut(nil) } })
+    }
+  }
+
+  // ✕ fades the window out instead of closing it; the next card update brings it back.
+  func windowShouldClose(_ w: NSWindow) -> Bool { manualHidden = true; updateShown(); return false }
+
   func tick() {
+    updateShown()
     // A smaller height waits 1.5 s: lines that come and go while Claude works don't make it jump.
     if let s = shrinkTo, Date().timeIntervalSince(shrinkSince) > 1.5 { shrinkTo = nil; contentH = s; place(animate: true); return }
     guard attached, !userMoving, let a = anchorFrame() else { return }
@@ -213,7 +266,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     if let a = anchorFrame(), a.contains(NSPoint(x: f.midX, y: f.minY + 20)) {
       attached = true
       dx = f.midX - a.midX; dy = f.minY - a.minY
-      if abs(dx - DEF_DX) < SNAP && abs(dy - DEF_DY) < SNAP { dx = DEF_DX; dy = DEF_DY }
+      // Near one of the input spots (sidebar open or collapsed): snap exactly onto it.
+      if abs(dy - DEF_DY) < SNAP, let spot = SPOTS.first(where: { abs(dx - $0) < SNAP }) { dx = spot; dy = DEF_DY; width = DEF_W }
       lastAnchor = nil
       savePlacement()
       place(animate: true)
@@ -243,8 +297,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     lastAnchor = nil
     savePlacement()
     if NSApp.isHidden { NSApp.unhide(nil) }
-    panel.orderFrontRegardless()
+    manualHidden = false
     place(animate: true)
+    updateShown()
   }
 
   // MARK: server + page
@@ -272,7 +327,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
 
   func userContentController(_ u: WKUserContentController, didReceive m: WKScriptMessage) {
     // A new card update arrived: a window the user closed comes back.
-    if m.name == "wake" { if NSApp.isHidden { NSApp.unhide(nil) }; if !panel.isVisible { panel.orderFrontRegardless() }; return }
+    if m.name == "wake" { if NSApp.isHidden { NSApp.unhide(nil) }; manualHidden = false; updateShown(); return }
     guard let raw = (m.body as? NSNumber)?.doubleValue else { return }
     let h = CGFloat(raw)
     if h > contentH + 0.5 {
@@ -286,7 +341,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     }
   }
 
-  @objc func toggle() { panel.isVisible ? panel.orderOut(nil) : panel.orderFrontRegardless() }
+  @objc func toggle() { manualHidden = shown; updateShown() }
   @objc func reload() { load() }
   @objc func quit() { NSApp.terminate(nil) }
   func applicationWillTerminate(_ n: Notification) { server?.terminate() }

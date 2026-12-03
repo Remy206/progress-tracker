@@ -18,9 +18,10 @@ Claude Desktop's Chat only offers `inline` and `fullscreen` display modes for MC
 
 ### Where Progress Float sits
 
-- By default it docks to the Claude window like the band above the prompt in Claude Code: just above the Chat input, centred on the chat column, and it follows the window when it moves or resizes. The card grows upward, so it never covers the input.
-- Drag it by the top strip. Dropped on the Claude window, it keeps that spot relative to the window (near the default spot it snaps back into it). Dropped outside, it stays where you put it.
+- By default it docks to the Claude window like the band above the prompt in Claude Code: 8 pt above the Chat input, as wide as it, and it follows the window when it moves or resizes. The card grows upward, so it never covers the input.
+- Drag it by the top strip. Dropped on the Claude window, it keeps that spot relative to the window (near the input, with the sidebar open or collapsed, it snaps exactly onto it). Dropped outside, it stays where you put it.
 - Height changes are smoothed: it grows at once, and shrinks only after the smaller size has held for 1.5 s, so lines that come and go while Claude works don't make it jump.
+- It shows only while the Claude **Chat** is in front. It fades out in the Code tab (Claude Code has its own card), in other apps and on other Spaces, and fades back in when you return. The Chat card tells it when the Chat goes out of sight (`visibilitychange`, saved in `~/.claude/progress-chat-vis.json`). ✕ hides it until the next card update.
 - ◉ menu > "Replacer au-dessus du chat" puts it back at the default spot. `PROGRESS_FLOAT_ANCHOR_APP` docks it to another app's window (default `Claude`).
 
 ## Install (macOS)

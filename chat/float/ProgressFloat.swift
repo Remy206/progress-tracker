@@ -87,7 +87,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
   var cardStartedAt: Double = 0
   var stateStamp: Date?
   var compactNow = false
-  var resting = false             // the task is done (or idle): one line, beside the input
+  var resting = false             // the task is done (or idle): one line, same place
   var snapNextSize = false
   var lastInputSearch = Date.distantPast
   var lastDump = Date.distantPast
@@ -200,11 +200,6 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
   func dockedFrame(_ a: NSRect, h: CGFloat) -> NSRect {
     // Exact: on the Chat input itself (follows the sidebar and a multi-line input), unless the
     // user put the card somewhere else on the window.
-    // One line: in the empty margin right of the input when there is room (covers no text).
-    if compactNow, tab == "chat", let r = inputRect, a.intersects(r), dy == DEF_DY, SPOTS.contains(dx) {
-      let gx = r.maxX + 12, gw = min(400, a.maxX - gx - 12)
-      if gw >= 260 { return NSRect(x: round(gx), y: round(r.maxY - min(h, 64)), width: round(gw), height: min(h, 64)) }
-    }
     if tab == "chat", let r = inputRect, a.intersects(r), dy == DEF_DY, SPOTS.contains(dx) {
       let hh = min(h, max(120, a.maxY - r.maxY - 48))
       return NSRect(x: round(r.minX), y: round(r.maxY + 8), width: round(r.width), height: hh)
@@ -507,8 +502,6 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     let o = panel.frame.origin
     // A click that did not move the window changes nothing.
     if abs(o.x - dragStart.x) < 3 && abs(o.y - dragStart.y) < 3 { place(animate: false); return }
-    // The one-line spot is automatic: never save it as the card's place, go back to it.
-    if compactNow { lastAnchor = nil; place(animate: true); return }
     dropped()
   }
 
